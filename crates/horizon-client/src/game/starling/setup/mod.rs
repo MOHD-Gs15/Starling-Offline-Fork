@@ -32,10 +32,9 @@ enum Step {
     /// (HorizonImport.java). True once its folder was asked for: they are arriving.
     #[cfg(target_os = "android")]
     Horizon(bool),
-    /// Nothing under way: sign in, play offline, or bring resources from a computer.
+    /// Nothing under way: an offline profile, or resources brought from a computer. The
+    /// offline fork (docs/starling-offline.md) offers no sign-in at all.
     Start,
-    /// Play offline chosen: whether the player is sure (most servers need a sign-in).
-    Offline,
     /// The active provider's request or saved sign-in renewal.
     Talking(String),
     AccountForm,
@@ -67,7 +66,7 @@ enum Step {
     SignInFailed(String),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     /// The Starling folder: Android's setting that allows it, or, allowed, the restart that moves
     /// the files.
@@ -90,11 +89,9 @@ enum Action {
     Register,
     Reveal,
     CancelSignIn,
-    /// Play offline: asks first, then the files are fetched without a sign-in.
+    /// Play offline: the offline name's form, then the files are fetched without a
+    /// sign-in (docs/starling-offline.md).
     Offline,
-    PlayOffline,
-    /// Back from the question to the start.
-    NotOffline,
     OpenLink,
     CopyCode,
     /// Pick the resources prepared on a computer (as the loading failure did).
@@ -126,8 +123,6 @@ pub(super) struct Setup {
     /// Its folder asked for: its worlds and packs are on their way to the import inbox.
     #[cfg(target_os = "android")]
     horizon_picked: bool,
-    /// Play offline tapped: the question shows.
-    offline_asked: bool,
     form: Option<Form>,
     provider: Option<Kind>,
     dismiss_signin_error: bool,
@@ -242,9 +237,6 @@ fn step(setup: &Setup, failure: &str) -> Step {
     account_step(setup, accounts::state())
 }
 fn account_step(setup: &Setup, state: State) -> Step {
-    if setup.offline_asked {
-        return Step::Offline;
-    }
     if setup.cancelled
         && matches!(
             state,
@@ -255,10 +247,6 @@ fn account_step(setup: &Setup, state: State) -> Step {
     }
     match state {
         State::Failed(_) if setup.dismiss_signin_error => Step::Start,
-        // Play offline tapped, at the start or after a failed sign-in: the question.
-        State::Offline | State::OfflineProfile(_) | State::Failed(_) if setup.offline_asked => {
-            Step::Offline
-        }
         State::Offline | State::OfflineProfile(_) => {
             #[cfg(target_os = "android")]
             if let Some(stage) = folder_offer(setup) {
@@ -390,13 +378,6 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
             None,
         ),
         Step::Start => ("Set up Starling", tr("setup.intro"), None),
-        Step::Offline => (
-            "Are you sure?",
-            "You will not be able to play on most servers! We highly recommend signing in with \
-             Microsoft."
-                .into(),
-            None,
-        ),
         Step::Talking(message) => ("Set up Starling", message.clone(), None),
         Step::AccountForm => ("Set up Starling", String::new(), None),
         Step::Code { link, .. } => (
@@ -511,16 +492,21 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
             literal("Game", Action::FinishOnboarding(true)),
             literal("Launcher", Action::FinishOnboarding(false)),
         ],
-        Step::Start => vec![
-            (tr("setup.microsoft"), Action::SignIn),
-            (tr("setup.ely_title"), Action::Ely),
-            (tr("setup.offline_title"), Action::Offline),
-            (tr("setup.import"), Action::Pick),
-        ],
-        Step::Offline => vec![
-            (tr("setup.offline_title"), Action::PlayOffline),
-            (tr("back"), Action::NotOffline),
-        ],
+        // The offline fork (docs/starling-offline.md): offline first, no sign-in offered —
+        // the way MOHD-Gs15's Horizon Offline Launcher starts its game. OFFERS_SIGN_IN = true
+        // puts Microsoft and Ely.by back at the front.
+        Step::Start => {
+            const OFFERS_SIGN_IN: bool = false;
+            let mut out = vec![
+                (tr("setup.offline_title"), Action::Offline),
+                (tr("setup.import"), Action::Pick),
+            ];
+            if OFFERS_SIGN_IN {
+                out.insert(0, (tr("setup.microsoft"), Action::SignIn));
+                out.insert(1, (tr("setup.ely_title"), Action::Ely));
+            }
+            out
+        }
         Step::Code { .. } => vec![
             (tr("open"), Action::OpenLink),
             (tr("copy"), Action::CopyCode),
@@ -1028,7 +1014,6 @@ impl Loading {
             Action::AccountBack => {
                 self.setup.form = None;
                 self.setup.dismiss_signin_error = true;
-                self.setup.offline_asked = false;
                 self.setup.cancelled = true;
             }
             Action::Reveal => {
@@ -1078,20 +1063,18 @@ impl Loading {
                 HORIZON_LATER.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             Action::SignIn => {
+                // No button reaches this in the offline fork (docs/starling-offline.md); the
+                // sign-in stays here for a build that offers it again.
                 self.setup.form = None;
                 self.setup.provider = None;
                 self.setup.dismiss_signin_error = false;
                 self.setup.cancelled = false;
-                self.setup.offline_asked = false;
                 accounts::sign_in();
             }
-            Action::Offline => self.setup.offline_asked = true,
-            Action::PlayOffline => {
-                self.setup.offline_asked = false;
+            Action::Offline => {
                 self.setup.form = Some(Form::new(Kind::Offline));
                 self.setup.provider = Some(Kind::Offline);
             }
-            Action::NotOffline => self.setup.offline_asked = false,
             Action::OpenLink => {
                 if let State::Code { link, .. } = accounts::state()
                     && !horizon_client::platform::open_link(&link).unwrap_or(false)
@@ -1133,7 +1116,7 @@ impl Loading {
                 _ if self.setup.provider == Some(Kind::Offline) => {
                     self.setup.form = Some(Form::new(Kind::Offline));
                 }
-                _ => self.setup_action(Action::SignIn),
+                _ => self.setup_action(Action::Offline),
             },
         }
     }
@@ -1143,13 +1126,14 @@ impl Loading {
 mod account_tests {
     use super::*;
     #[test]
-    fn first_start_offers_both_providers_offline_and_import_without_losing_diagnostics_slot() {
+    fn first_start_offers_offline_first_and_import_with_no_sign_in() {
         let actions: Vec<_> = buttons(&Step::Start).into_iter().map(|(_, a)| a).collect();
-        assert!(actions.contains(&Action::SignIn));
-        assert!(actions.contains(&Action::Ely));
-        assert!(actions.contains(&Action::Offline));
+        // The offline fork (docs/starling-offline.md): offline first, no sign-in at all.
+        assert_eq!(actions.first(), Some(&Action::Offline));
         assert!(actions.contains(&Action::Pick));
-        assert_eq!(actions.len(), 4);
+        assert!(!actions.contains(&Action::SignIn));
+        assert!(!actions.contains(&Action::Ely));
+        assert_eq!(actions.len(), 2);
     }
     #[test]
     fn cancelled_setup_does_not_trap_a_saved_profile_in_talking() {

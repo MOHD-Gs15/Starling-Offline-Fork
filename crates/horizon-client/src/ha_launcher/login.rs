@@ -465,29 +465,17 @@ impl Login {
             let gap = 12.0;
             let cw = ((w - 40.0 - gap) * 0.5).max(120.0);
             let ch = ((content_h - 54.0 - gap) * 0.5).clamp(84.0, 96.0);
-            for (i, (label, note, action, mark)) in [
-                (
-                    "Microsoft",
-                    "Xbox and Minecraft",
-                    Action::MicrosoftAccount,
-                    "M",
-                ),
-                ("Ely.by", "Alternative auth", Action::ElySignIn, "E"),
-                (
-                    "Offline",
-                    "Play without signing in",
-                    Action::OfflineAccount,
-                    "O",
-                ),
-                (
-                    "Saved accounts",
-                    "Switch account",
-                    Action::SavedAccounts,
-                    "S",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
+            // The offline fork (docs/starling-offline.md): offline profiles and the saved
+            // ones only. OFFERS_SIGN_IN = true puts Microsoft and Ely.by back.
+            const OFFERS_SIGN_IN: bool = false;
+            let mut cards: Vec<(&str, &str, Action, &str)> = Vec::new();
+            if OFFERS_SIGN_IN {
+                cards.push(("Microsoft", "Xbox and Minecraft", Action::MicrosoftAccount, "M"));
+                cards.push(("Ely.by", "Alternative auth", Action::ElySignIn, "E"));
+            }
+            cards.push(("Offline", "Play without signing in", Action::OfflineAccount, "O"));
+            cards.push(("Saved accounts", "Switch account", Action::SavedAccounts, "S"));
+            for (i, (label, note, action, mark)) in cards.into_iter().enumerate()
             {
                 let cx = x + 20.0 + (i % 2) as f32 * (cw + gap);
                 let cy = content_y + (i / 2) as f32 * (ch + gap);

@@ -82,9 +82,19 @@ fn latest(url: &str, current: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// The offline fork (docs/starling-offline.md): the game offers no updates. This fork is built
+/// by hand, and an upstream APK would not install over it (Android refuses another signature) —
+/// so no repository is asked, the way MOHD-Gs15's Horizon Offline Launcher keeps its updates to
+/// its own releases. A repository's releases are offered again by putting its "owner/repository"
+/// in releases::REPOSITORIES and this back to true.
+const OFFERS_UPDATES: bool = false;
+
 /// The newest Starling release on GitHub, when it is newer than `current` and has its APK: every
 /// repository asked, an error only when none answered.
 fn check(current: &str) -> Result<Option<Release>, String> {
+    if !OFFERS_UPDATES {
+        return Ok(None);
+    }
     let mut found = Vec::new();
     let mut errors = Vec::new();
     for repository in releases::REPOSITORIES {
