@@ -117,7 +117,8 @@ jobs:
             /usr/local/lib/android/sdk/samples /usr/local/lib/android/sdk/ndk-bundle || true
           sudo apt-get clean || true
           sudo rm -rf /var/cache/apt/archives/*.deb || true
-          mkdir -p /mnt/starling-target /mnt/starling-local
+          sudo mkdir -p /mnt/starling-target /mnt/starling-local
+          sudo chown -R "$(id -u):$(id -g)" /mnt/starling-target /mnt/starling-local
           if [ -d target ] && [ ! -L target ]; then
             find target -mindepth 1 -maxdepth 1 -exec mv -t /mnt/starling-target {} + || true
             rmdir target 2>/dev/null || rm -rf target
