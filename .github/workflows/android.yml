@@ -104,6 +104,28 @@ jobs:
         with:
           shared-key: android-${{ matrix.abi }}
           save-if: ${{ github.ref == 'refs/heads/android' || github.ref == 'refs/heads/starling' }}
+          # target/ is a link to the runner's temporary disk here, which the cache cannot follow.
+          cache-targets: false
+      - name: Free the runner's disk (the release build needs tens of gigabytes)
+        if: env.RELEASE_BUILD == 'true'
+        run: |
+          # The runner's root disk holds the Android SDK and the cargo build; the fast profile's
+          # artifacts do not fit beside it, so the build goes to the large temporary disk instead.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          sudo rm -rf /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/emulator \
+            /usr/local/lib/android/sdk/sources /usr/local/lib/android/sdk/docs \
+            /usr/local/lib/android/sdk/samples /usr/local/lib/android/sdk/ndk-bundle || true
+          sudo apt-get clean || true
+          sudo rm -rf /var/cache/apt/archives/*.deb || true
+          mkdir -p /mnt/starling-target /mnt/starling-local
+          if [ -d target ] && [ ! -L target ]; then
+            find target -mindepth 1 -maxdepth 1 -exec mv -t /mnt/starling-target {} + || true
+            rmdir target 2>/dev/null || rm -rf target
+          fi
+          rm -rf .local
+          ln -s /mnt/starling-target target
+          ln -s /mnt/starling-local .local
+          df -h / /mnt
       - name: Unpack the release key
         if: env.RELEASE_BUILD == 'true'
         env:
@@ -118,9 +140,9 @@ jobs:
         if: env.RELEASE_BUILD == 'true'
         run: |
           sudo swapoff -a || true
-          where=/mnt size=20G
+          where=/mnt size=8G
           avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
-          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP size=10G; fi
+          if [ "${avail:-0}" -lt 20 ]; then where=$RUNNER_TEMP size=6G; fi
           sudo fallocate -l "$size" "$where/release.swap"
           sudo chmod 600 "$where/release.swap"
           sudo mkswap "$where/release.swap" > /dev/null
